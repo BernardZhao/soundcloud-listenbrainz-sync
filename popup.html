@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SoundCloud History Sync</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="" class="logo" />
+        <div>
+          <h1>SoundCloud Sync</h1>
+          <p class="sub">Desktop + mobile history → ListenBrainz</p>
+        </div>
+      </div>
+      <label class="toggle" title="Enable background sync">
+        <input type="checkbox" id="enabled" />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <form id="settings-form" class="form">
+      <label class="field">
+        <span>Destination</span>
+        <select id="preset">
+          <option value="listenbrainz">ListenBrainz.org</option>
+          <option value="koito">Koito (self-hosted)</option>
+          <option value="custom">Custom ListenBrainz API</option>
+        </select>
+      </label>
+
+      <label class="field" id="url-field">
+        <span id="url-label">Server URL</span>
+        <input type="url" id="baseUrl" placeholder="https://koito.example.com" autocomplete="off" spellcheck="false" />
+        <small class="hint" id="url-hint"></small>
+      </label>
+
+      <label class="field">
+        <span>API Token</span>
+        <div class="token-row">
+          <input type="password" id="apiToken" placeholder="Paste your ListenBrainz / Koito token" autocomplete="off" spellcheck="false" />
+          <button type="button" id="toggle-token" class="icon-btn" title="Show/hide token">Show</button>
+        </div>
+      </label>
+
+      <label class="field">
+        <span>Background Sync Interval</span>
+        <select id="intervalMinutes">
+          <option value="5">Every 5 minutes</option>
+          <option value="10">Every 10 minutes</option>
+          <option value="30">Every 30 minutes</option>
+          <option value="60">Every 60 minutes</option>
+        </select>
+      </label>
+
+      <div class="actions">
+        <button type="submit" class="btn primary" id="save-btn">Save</button>
+        <button type="button" class="btn secondary" id="sync-btn">Sync Now</button>
+      </div>
+    </form>
+
+    <section class="status" id="status-box">
+      <div class="status-line" id="status-text">Not synced yet.</div>
+      <div class="status-meta">
+        <span id="total-synced">0 synced</span>
+        <button type="button" id="reset-btn" class="link-btn">Reset watermark</button>
+      </div>
+    </section>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>
