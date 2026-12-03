@@ -65,7 +65,6 @@ async function loadState() {
   const data = await chrome.storage.local.get([
     "preset",
     "baseUrl",
-    "endpointUrl",
     "apiToken",
     "intervalMinutes",
     "enabled",
@@ -95,7 +94,7 @@ async function loadState() {
   }
 }
 
-async function ensureHostPermission(endpointUrl) {
+async function requestHostPermission(endpointUrl) {
   let originPattern = "";
   try {
     const u = new URL(endpointUrl);
@@ -107,13 +106,10 @@ async function ensureHostPermission(endpointUrl) {
     throw new Error("Invalid server URL.");
   }
 
-  const has = await chrome.permissions.contains({ origins: [originPattern] });
-  if (has) return true;
   const granted = await chrome.permissions.request({ origins: [originPattern] });
   if (!granted) {
     throw new Error(`Host permission denied for ${originPattern}`);
   }
-  return true;
 }
 
 presetEl.addEventListener("change", updateUrlUi);
@@ -125,9 +121,8 @@ toggleTokenBtn.addEventListener("click", () => {
   toggleTokenBtn.textContent = isPw ? "Hide" : "Show";
 });
 
-enabledEl.addEventListener("change", async () => {
-  await chrome.storage.local.set({ enabled: enabledEl.checked });
-  await chrome.runtime.sendMessage({ type: "SETTINGS_UPDATED" });
+enabledEl.addEventListener("change", () => {
+  chrome.storage.local.set({ enabled: enabledEl.checked });
 });
 
 formEl.addEventListener("submit", async (e) => {
@@ -143,18 +138,16 @@ formEl.addEventListener("submit", async (e) => {
     if (!endpointUrl) throw new Error("Please enter a server URL.");
     if (!apiToken) throw new Error("Please enter an API token.");
 
-    await ensureHostPermission(endpointUrl);
+    await requestHostPermission(endpointUrl);
 
     await chrome.storage.local.set({
       preset,
       baseUrl,
-      endpointUrl,
       apiToken,
       intervalMinutes,
       enabled: enabledEl.checked,
       lastError: "",
     });
-    await chrome.runtime.sendMessage({ type: "SETTINGS_UPDATED" });
     setStatus("Settings saved.", "ok");
   } catch (err) {
     setStatus(err?.message || "Failed to save settings.", "err");

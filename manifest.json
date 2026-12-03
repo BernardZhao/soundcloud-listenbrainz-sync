@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "SoundCloud History Sync",
+  "name": "History Sync for SoundCloud",
   "version": "1.0.0",
   "description": "Automatically syncs your SoundCloud play history (desktop + mobile) to ListenBrainz, Koito, Maloja, or any ListenBrainz-compatible scrobbler.",
   "icons": {
@@ -25,16 +25,9 @@
   "background": {
     "service_worker": "background.js"
   },
-  "content_scripts": [
-    {
-      "matches": ["https://soundcloud.com/*"],
-      "js": ["content.js"],
-      "run_at": "document_idle"
-    }
-  ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "SoundCloud History Sync",
+    "default_title": "History Sync for SoundCloud",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

@@ -1,18 +1,67 @@
 const ALARM_NAME = "sc-history-sync";
+const SC_API_ORIGIN = "https://api-v2.soundcloud.com";
 const MIN_AUTO_INTERVAL_MS = 3 * 60 * 1000;
-const CHUNK_SIZE = 10;
+const CHUNK_SIZE = 25;
 const MAX_PAGES = 20;
 
-const DEFAULT_SETTINGS = {
+const DEFAULTS = {
   preset: "listenbrainz",
-  baseUrl: "https://api.listenbrainz.org",
-  endpointUrl: "https://api.listenbrainz.org/1/submit-listens",
+  baseUrl: "",
   apiToken: "",
   intervalMinutes: 10,
   enabled: true,
 };
 
-let syncing = false;
+let activeSync = null;
+
+function computeEndpoint(preset, baseUrl) {
+  if (preset === "listenbrainz") {
+    return "https://api.listenbrainz.org/1/submit-listens";
+  }
+  const trimmed = (baseUrl || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  if (preset === "koito") {
+    return trimmed.endsWith("/submit-listens")
+      ? trimmed
+      : `${trimmed}/apis/listenbrainz/1/submit-listens`;
+  }
+  return trimmed;
+}
+
+async function getSettings() {
+  const stored = await chrome.storage.local.get([
+    "preset",
+    "baseUrl",
+    "apiToken",
+    "intervalMinutes",
+    "enabled",
+    "lastSyncAt",
+    "lastPlayedAtMs",
+    "totalSynced",
+  ]);
+  const preset = stored.preset || DEFAULTS.preset;
+  const baseUrl = stored.baseUrl ?? DEFAULTS.baseUrl;
+  return {
+    preset,
+    baseUrl,
+    endpointUrl: computeEndpoint(preset, baseUrl),
+    apiToken: (stored.apiToken || "").trim(),
+    intervalMinutes: Math.max(5, Number(stored.intervalMinutes) || DEFAULTS.intervalMinutes),
+    enabled: stored.enabled !== undefined ? Boolean(stored.enabled) : DEFAULTS.enabled,
+    lastSyncAt: Number(stored.lastSyncAt || 0),
+    lastPlayedAtMs: Number(stored.lastPlayedAtMs || 0),
+    totalSynced: Number(stored.totalSynced || 0),
+  };
+}
+
+function setErrorBadge(isError) {
+  if (isError) {
+    chrome.action.setBadgeBackgroundColor({ color: "#e11d48" });
+    chrome.action.setBadgeText({ text: "!" });
+  } else {
+    chrome.action.setBadgeText({ text: "" });
+  }
+}
 
 function extractClientIdFromJwt(token) {
   try {
@@ -47,7 +96,7 @@ function parseTrack(entry) {
     }
   }
 
-  const album = (pub.album_title || pub.release_title || title).trim();
+  const album = (pub.album_title || pub.release_title || "").trim();
   const duration = Math.floor(Number(track.duration || 0) / 1000);
 
   return {
@@ -65,19 +114,20 @@ function parseTrack(entry) {
 async function submitChunk(endpointUrl, apiToken, chunk) {
   const payload = {
     listen_type: chunk.length > 1 ? "import" : "single",
-    payload: chunk.map((p) => ({
-      listened_at: p.listenedAt,
-      track_metadata: {
+    payload: chunk.map((p) => {
+      const additionalInfo = { submission_client: "history-sync-for-soundcloud" };
+      if (p.duration > 0) additionalInfo.duration = p.duration;
+      if (p.originUrl) additionalInfo.origin_url = p.originUrl;
+
+      const meta = {
         artist_name: p.artist,
         track_name: p.title,
-        release_name: p.album,
-        additional_info: {
-          duration: p.duration,
-          submission_client: "soundcloud-history-sync",
-          origin_url: p.originUrl,
-        },
-      },
-    })),
+        additional_info: additionalInfo,
+      };
+      if (p.album) meta.release_name = p.album;
+
+      return { listened_at: p.listenedAt, track_metadata: meta };
+    }),
   };
 
   const res = await fetch(endpointUrl, {
@@ -95,84 +145,67 @@ async function submitChunk(endpointUrl, apiToken, chunk) {
   }
 }
 
-function flashBadge(text, color) {
-  chrome.action.setBadgeBackgroundColor({ color });
-  chrome.action.setBadgeText({ text });
-  setTimeout(() => chrome.action.setBadgeText({ text: "" }), 4000);
-}
-
 async function configureAlarm() {
-  const stored = await chrome.storage.local.get(["enabled", "intervalMinutes"]);
-  const enabled = stored.enabled !== undefined ? Boolean(stored.enabled) : DEFAULT_SETTINGS.enabled;
-  const interval = Math.max(5, Number(stored.intervalMinutes) || DEFAULT_SETTINGS.intervalMinutes);
-
+  const { enabled, intervalMinutes } = await getSettings();
   await chrome.alarms.clear(ALARM_NAME);
   if (enabled) {
-    chrome.alarms.create(ALARM_NAME, { periodInMinutes: interval });
+    chrome.alarms.create(ALARM_NAME, { periodInMinutes: intervalMinutes });
   }
 }
 
-async function syncHistory(force = false) {
-  if (syncing) return { ok: false, message: "Sync already in progress." };
-
-  const stored = await chrome.storage.local.get([
-    "endpointUrl",
-    "apiToken",
-    "enabled",
-    "lastSyncAt",
-    "lastPlayedAtMs",
-    "totalSynced",
-  ]);
-
-  const enabled = stored.enabled !== undefined ? Boolean(stored.enabled) : DEFAULT_SETTINGS.enabled;
-  if (!force && !enabled) return { ok: false, message: "Sync is paused." };
-
-  const endpointUrl = (stored.endpointUrl || "").trim();
-  const apiToken = (stored.apiToken || "").trim();
-  if (!endpointUrl || !apiToken) {
-    if (force) {
-      await chrome.storage.local.set({
-        lastError: "Configure your endpoint URL and API token first.",
-      });
-    }
-    return { ok: false, message: "Not configured." };
-  }
-
-  const lastSyncAt = Number(stored.lastSyncAt || 0);
-  if (!force && Date.now() - lastSyncAt < MIN_AUTO_INTERVAL_MS) {
-    return { ok: true, synced: 0, message: "Recently synced." };
-  }
-
-  const cookie = await chrome.cookies.get({
-    url: "https://soundcloud.com",
-    name: "oauth_token",
-  });
-  const oauthToken = cookie?.value || "";
-  if (!oauthToken) {
-    const msg = "Not signed into soundcloud.com in Chrome.";
-    await chrome.storage.local.set({ lastError: msg });
-    if (force) flashBadge("!", "#e11d48");
-    return { ok: false, message: msg };
-  }
-
-  syncing = true;
-  if (force) {
-    chrome.action.setBadgeBackgroundColor({ color: "#e5a00d" });
-    chrome.action.setBadgeText({ text: "..." });
-  }
-
+async function runSync(force) {
   try {
+    const settings = await getSettings();
+    if (!force && !settings.enabled) {
+      return { ok: false, message: "Sync is paused." };
+    }
+
+    if (!settings.endpointUrl || !settings.apiToken) {
+      const msg = "Configure your destination and API token first.";
+      if (force) await chrome.storage.local.set({ lastError: msg });
+      return { ok: false, message: msg };
+    }
+
+    if (!force && Date.now() - settings.lastSyncAt < MIN_AUTO_INTERVAL_MS) {
+      return { ok: true, synced: 0, message: "Recently synced." };
+    }
+
+    const originPattern = `${new URL(settings.endpointUrl).origin}/*`;
+    const hasPerm = await chrome.permissions.contains({ origins: [originPattern] });
+    if (!hasPerm) {
+      const msg = "Host permission missing — click Save to re-authorize.";
+      await chrome.storage.local.set({ lastError: msg });
+      setErrorBadge(true);
+      return { ok: false, message: msg };
+    }
+
+    const cookie = await chrome.cookies.get({
+      url: "https://soundcloud.com",
+      name: "oauth_token",
+    });
+    const oauthToken = cookie?.value || "";
+    if (!oauthToken) {
+      const msg = "Not signed into soundcloud.com in Chrome.";
+      await chrome.storage.local.set({ lastError: msg });
+      setErrorBadge(true);
+      return { ok: false, message: msg };
+    }
+
     const clientId = extractClientIdFromJwt(oauthToken);
-    const lastPlayedAtMs = Number(stored.lastPlayedAtMs || 0);
     const newPlays = [];
     const seen = new Set();
 
-    let nextUrl = `https://api-v2.soundcloud.com/me/play-history/tracks?limit=50&linked_partitioning=1${
+    let nextUrl = `${SC_API_ORIGIN}/me/play-history/tracks?limit=50&linked_partitioning=1${
       clientId ? `&client_id=${encodeURIComponent(clientId)}` : ""
     }`;
 
     for (let page = 0; page < MAX_PAGES && nextUrl; page++) {
-      const res = await fetch(nextUrl, {
+      const parsedNext = new URL(nextUrl);
+      if (parsedNext.origin !== SC_API_ORIGIN) {
+        throw new Error("Unexpected SoundCloud pagination host.");
+      }
+
+      const res = await fetch(parsedNext.toString(), {
         headers: {
           Authorization: `OAuth ${oauthToken}`,
           Accept: "application/json",
@@ -183,7 +216,7 @@ async function syncHistory(force = false) {
         if (res.status === 401 || res.status === 403) {
           const msg = "SoundCloud session expired — open soundcloud.com to refresh.";
           await chrome.storage.local.set({ lastError: msg });
-          if (force) flashBadge("401", "#e11d48");
+          setErrorBadge(true);
           return { ok: false, message: msg };
         }
         throw new Error(`SoundCloud HTTP ${res.status}`);
@@ -197,7 +230,7 @@ async function syncHistory(force = false) {
       for (const entry of collection) {
         const play = parseTrack(entry);
         if (!play) continue;
-        if (lastPlayedAtMs && play.playedAtMs <= lastPlayedAtMs) {
+        if (settings.lastPlayedAtMs && play.playedAtMs <= settings.lastPlayedAtMs) {
           hitOld = true;
           break;
         }
@@ -213,58 +246,63 @@ async function syncHistory(force = false) {
       }
     }
 
-    const now = Date.now();
     if (newPlays.length === 0) {
       await chrome.storage.local.set({
-        lastSyncAt: now,
-        lastError: "",
+        lastSyncAt: Date.now(),
         lastSyncCount: 0,
+        lastError: "",
       });
-      if (force) flashBadge("0", "#10b981");
+      setErrorBadge(false);
       return { ok: true, synced: 0, message: "Up to date (0 new plays)." };
     }
 
+    // Submit oldest -> newest, advancing watermark after each chunk so partial failures never duplicate
     newPlays.sort((a, b) => a.playedAtMs - b.playedAtMs);
+    let watermark = settings.lastPlayedAtMs;
+    let totalSynced = settings.totalSynced;
+    let syncedThisRun = 0;
+
     for (let i = 0; i < newPlays.length; i += CHUNK_SIZE) {
-      await submitChunk(endpointUrl, apiToken, newPlays.slice(i, i + CHUNK_SIZE));
+      const chunk = newPlays.slice(i, i + CHUNK_SIZE);
+      await submitChunk(settings.endpointUrl, settings.apiToken, chunk);
+      watermark = Math.max(watermark, chunk[chunk.length - 1].playedAtMs);
+      syncedThisRun += chunk.length;
+      totalSynced += chunk.length;
+      await chrome.storage.local.set({
+        lastPlayedAtMs: watermark,
+        totalSynced,
+      });
     }
 
-    const newestMs = Math.max(...newPlays.map((p) => p.playedAtMs));
-    const totalSynced = Number(stored.totalSynced || 0) + newPlays.length;
     await chrome.storage.local.set({
-      lastSyncAt: now,
-      lastPlayedAtMs: Math.max(lastPlayedAtMs, newestMs),
-      lastSyncCount: newPlays.length,
-      totalSynced,
+      lastSyncAt: Date.now(),
+      lastSyncCount: syncedThisRun,
       lastError: "",
     });
-
-    flashBadge(`+${newPlays.length}`, "#10b981");
-    return { ok: true, synced: newPlays.length, message: `Synced ${newPlays.length} new play(s).` };
+    setErrorBadge(false);
+    return { ok: true, synced: syncedThisRun, message: `Synced ${syncedThisRun} new play(s).` };
   } catch (err) {
     const msg = err?.message || "Sync failed.";
-    await chrome.storage.local.set({ lastError: msg });
-    if (force) flashBadge("ERR", "#e11d48");
+    await chrome.storage.local.set({ lastError: msg }).catch(() => {});
+    setErrorBadge(true);
     return { ok: false, message: msg };
-  } finally {
-    syncing = false;
   }
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
-  const existing = await chrome.storage.local.get(Object.keys(DEFAULT_SETTINGS));
-  const toSet = {};
-  for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
-    if (existing[k] === undefined) toSet[k] = v;
-  }
-  if (Object.keys(toSet).length > 0) {
-    await chrome.storage.local.set(toSet);
-  }
-  await configureAlarm();
+function syncHistory(force = false) {
+  if (activeSync) return activeSync;
+  activeSync = runSync(force).finally(() => {
+    activeSync = null;
+  });
+  return activeSync;
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  configureAlarm();
 });
 
-chrome.runtime.onStartup.addListener(async () => {
-  await configureAlarm();
+chrome.runtime.onStartup.addListener(() => {
+  configureAlarm();
   syncHistory(false);
 });
 
@@ -274,17 +312,23 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === "SC_VISITED") {
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.enabled || changes.intervalMinutes)) {
+    configureAlarm();
+  }
+});
+
+chrome.cookies.onChanged.addListener(({ cookie, removed }) => {
+  if (!removed && cookie.name === "oauth_token" && cookie.domain.endsWith("soundcloud.com")) {
     syncHistory(false);
-    return;
   }
+});
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "SYNC_NOW") {
-    syncHistory(true).then(sendResponse);
-    return true;
-  }
-  if (msg?.type === "SETTINGS_UPDATED") {
-    configureAlarm().then(() => sendResponse({ ok: true }));
+    syncHistory(true)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, message: err?.message || "Sync failed." }));
     return true;
   }
 });

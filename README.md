@@ -26,9 +26,12 @@ This extension uses your browser's own active SoundCloud session cookie to poll 
 
 ## Privacy
 
+See [PRIVACY.md](PRIVACY.md). In short:
 - Your SoundCloud `oauth_token` cookie is **only** sent directly to `https://api-v2.soundcloud.com/me/play-history/tracks` to fetch your play history.
-- Track metadata (artist, title, album, duration, play timestamp) is sent **only** to the scrobbler endpoint you configure.
-- No analytics, tracking, or third-party servers.
+- Track metadata is sent **only** to the scrobbler endpoint you configure.
+- No analytics, tracking, page injection, or third-party servers.
+
+*Disclaimer: Independent open-source project, not affiliated with or endorsed by SoundCloud or MetaBrainz / ListenBrainz.*
 
 ## License
 
