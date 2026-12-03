@@ -1,6 +1,6 @@
-# SoundCloud History Sync
+# History Sync for SoundCloud
 
-A lightweight Chrome extension (Manifest V3) that automatically syncs your **SoundCloud play history — including mobile (iOS/Android) and desktop plays** — to **ListenBrainz**, **Koito**, **Maloja**, **multi-scrobbler**, or any ListenBrainz-compatible scrobble server.
+An unofficial, lightweight Chrome extension (Manifest V3) that automatically syncs your **SoundCloud play history — including mobile (iOS/Android) and desktop plays** — to **ListenBrainz**, **Koito**, **Maloja**, **multi-scrobbler**, or any ListenBrainz-compatible scrobble server.
 
 ## Why?
 
