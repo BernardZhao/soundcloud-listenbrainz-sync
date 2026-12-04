@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "History Sync for SoundCloud",
   "version": "1.0.0",
-  "description": "Automatically syncs your SoundCloud play history (desktop + mobile) to ListenBrainz, Koito, Maloja, or any ListenBrainz-compatible scrobbler.",
+  "description": "Automatically syncs all your SoundCloud play history to ListenBrainz, Koito, Maloja, or any ListenBrainz-compatible scrobbler.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
